@@ -153,12 +153,13 @@ const TOOLS = [
     name: "hrleaf_search_notes",
     title: "Search notes",
     description:
-      "Find notes whose name or text contains every word of the query (any case), name matches first. Without a query, lists the most recently edited notes.",
+      "Find notes whose name or text contains every word of the query (any case), name matches first. Without a query, lists notes newest first, 40 per page (use 'page' for more).",
     inputSchema: {
       type: "object",
       properties: {
         query: { type: "string", description: "Words to look for, e.g. 'mumbai invoice'." },
         limit: { type: "integer", minimum: 1, maximum: 40, description: "Default 15." },
+        page: { type: "integer", minimum: 0, description: "Without a query: which page of 40 to list, from 0. Default 0." },
       },
       additionalProperties: false,
     },
@@ -348,10 +349,17 @@ async function searchNotes(args: Args, { viewer, site }: Ctx) {
   const day = (iso: string | null | undefined) => (iso ? iso.slice(0, 10) : "never");
 
   if (!q) {
-    const { rows, total } = await listNotesFor(viewer, "", 0);
-    if (!rows.length) return "There are no notes yet.";
-    const lines = rows.slice(0, limit).map((r) => `- ${r.slug} (saved ${day(r.updated_at)})${r.preview ? ` — ${r.preview.slice(0, 120)}` : ""}`);
-    return `Most recent notes (${site}/<name>):\n${lines.join("\n")}${total > lines.length ? `\n…and ${total - lines.length} more.` : ""}`;
+    const pageRaw = args.page ?? 0;
+    if (typeof pageRaw !== "number" || !Number.isInteger(pageRaw) || pageRaw < 0) throw new ToolError(`"page" must be a whole number from 0.`);
+    const paged = args.page !== undefined;
+    const { rows, total, pageSize } = await listNotesFor(viewer, "", pageRaw);
+    if (!rows.length) return total ? `No notes on page ${pageRaw} (${total} notes, ${Math.ceil(total / pageSize)} pages).` : "There are no notes yet.";
+    const shown = paged ? rows : rows.slice(0, limit);
+    const lines = shown.map((r) => `- ${r.slug} (saved ${day(r.updated_at)})${r.preview ? ` — ${r.preview.slice(0, 120)}` : ""}`);
+    const seen = pageRaw * pageSize + lines.length;
+    const more = total > seen ? `\n…and ${total - seen} more.${paged ? ` Next: page ${pageRaw + 1}.` : ""}` : "";
+    const head = paged ? `Notes, newest first, page ${pageRaw} of ${Math.ceil(total / pageSize) - 1} (${total} in all)` : "Most recent notes";
+    return `${head} (${site}/<name>):\n${lines.join("\n")}${more}`;
   }
 
   const { hits } = await searchNoteText(viewer, q, limit);
